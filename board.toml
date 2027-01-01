@@ -371,9 +371,12 @@ ramdisk_max_bytes = 199229440
 # The macOS seed keeps the Data template's owners, so it is made as root (runtime.py prints the command).
 "data_seed_tool" = "scripts/make-macos-data-seed.py"
 "skip_setup" = true
-# The persistent Data store sits below the 1 GiB log reserve at the end of userdata and must clear the root image
-# (16.4 GiB with OS, SystemOS, App and their .vroot tables). 215 GiB overlapped it by 36 MiB; 210 GiB leaves 5 GiB.
-"data_gib" = 210
+# Fork-specific target for the 12GB + 512GB dual-boot plan: 224 GiB of usable
+# macOS Data.  The final equal-usable budget puts userdata at about 246.4 GiB,
+# beside that Data layer's roughly 16.4 GiB root image, 1 GiB log reserve and
+# 5 GiB headroom.  This is NOT the upstream 256GB default.  The size is fixed
+# when the first Data seed is made and must match the final GPT and seed.
+"data_gib" = 224
 # The owner apfs_boot_util for the read-only root container (launchd mount-phase-1/2), with apfs-boot-shim=1.
 "boot_shims" = true
 # Mode B Stock Dolby DAP + CS35L43 HALO DSP audio server plug-in in /Library/Audio/Plug-Ins/HAL (Library/ files of addon).
