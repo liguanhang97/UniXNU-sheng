@@ -269,50 +269,6 @@ jobs:
             python3 ../device/scripts/prepare-macos-install.py --reuse-policies
           fi
 
-      - name: Patch GopFramebuffer single-layer &BGA plane stride
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-
-          CALL = 'native_legacy_surface_stride(surface)'
-          HELPER = 'static inline uint64_t nativeSurfaceStride(OSObject *surface)'
-          KEEP = 'return __KEEP_ORIGINAL_STRIDE__(surface);'
-
-          files = []
-          for p in sorted(Path('.').rglob('NativeLegacyDisplay.cpp')):
-              if '.git' in p.parts:
-                  continue
-              if p.parent.name != 'GopFramebuffer' or p.parent.parent.name != 'drivers':
-                  continue
-              original = p.read_text()
-              if HELPER not in original:
-                  raise SystemExit(f'no nativeSurfaceStride helper in {p}')
-              if original.count(f'return {CALL};') != 1:
-                  raise SystemExit(f'expected exactly one helper fallback in {p}')
-              raw_before = original.count(CALL)
-              helper_calls_before = original.count('nativeSurfaceStride(')
-              if raw_before < 6:
-                  raise SystemExit(f'expected at least 6 raw stride calls in {p}, found {raw_before}')
-              protected = original.replace(f'return {CALL};', KEEP, 1)
-              patched = protected.replace(CALL, 'nativeSurfaceStride(surface)')
-              patched = patched.replace(KEEP, f'return {CALL};', 1)
-              if patched == original:
-                  raise SystemExit(f'no stride call sites changed in {p}')
-              raw_after = patched.count(CALL)
-              helper_calls_after = patched.count('nativeSurfaceStride(')
-              if raw_after != 1:
-                  raise SystemExit(f'raw stride calls remain beyond helper fallback in {p}: {raw_after}')
-              if helper_calls_after != helper_calls_before + (raw_before - 1):
-                  raise SystemExit(f'unexpected nativeSurfaceStride call count in {p}')
-              p.write_text(patched)
-              files.append(str(p))
-              print(f'patched {p}: raw stride calls {raw_before} -> {raw_after}; nativeSurfaceStride( occurrences {helper_calls_before} -> {helper_calls_after}')
-          if not files:
-              raise SystemExit('no GopFramebuffer NativeLegacyDisplay.cpp found')
-          print(f'verified {len(files)} file(s): single-layer validation/scanout/copy all use nativeSurfaceStride')
-          PY
-          grep -R -n 'native_legacy_surface_stride(surface)\|nativeSurfaceStride(' UniXNU/drivers/GopFramebuffer/NativeLegacyDisplay.cpp
-
       - name: Build images
         id: build-images
         working-directory: device
