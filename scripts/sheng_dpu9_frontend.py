@@ -1,3 +1,4 @@
+
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 """Stage the sheng 26C5035r optional GOP interfaces in the device build directory."""
 import hashlib
@@ -15,6 +16,37 @@ OUTPUTS = {
     'NativeLegacyDisplay.cpp': '91fab05e727b7827c323fde0606534593946916fcde016d83fd6be73a4883554',
 }
 INCLUDES = ('ShengDpu9Motion.h', 'ShengDpu9Layers.inc', 'ShengDpu9Video.inc', 'ShengDpu9Planes.inc')
+
+# The single-layer sheng build uses this same private frontend copy. Public
+# GopFramebuffer 9c23b508 only uses nativeSurfaceStride() for single-plane '&BGA'
+# surfaces in its multi-layer planner; the single-layer validation, direct
+# scanout, copy and rejection report still call the raw stride getter. For the
+# 3048-wide single-plane '&BGA' surface that getter reports 3072 instead of the
+# real plane-0 row stride, so validateSwap rejects every swap with reason 4.
+# Apply the helper after the pinned device patch has been verified, keeping the
+# INPUTS/OUTPUTS hashes above as the review of the public source and that patch.
+STRIDE_RAW = 'native_legacy_surface_stride(surface)'
+STRIDE_HELPER = 'nativeSurfaceStride(surface)'
+
+
+def fix_single_layer_bga_stride(path: Path) -> None:
+    """Use the plane-0 stride in the single-layer validation, scanout and copy."""
+    text = path.read_text()
+    fallback = f'return {STRIDE_RAW};'
+    if text.count(fallback) != 1:
+        raise ValueError(f'Expected one raw stride fallback in {path}')
+    raw = text.count(STRIDE_RAW)
+    helper = text.count('nativeSurfaceStride(')
+    if raw < 2:
+        raise ValueError(f'Expected single-layer raw stride call sites in {path}')
+    protected = text.replace(fallback, 'return __KEEP_ORIGINAL_STRIDE__(surface);', 1)
+    fixed = protected.replace(STRIDE_RAW, STRIDE_HELPER)
+    fixed = fixed.replace('return __KEEP_ORIGINAL_STRIDE__(surface);', fallback, 1)
+    if fixed.count(STRIDE_RAW) != 1:
+        raise ValueError(f'Raw stride calls remain beyond the helper fallback in {path}')
+    if fixed.count('nativeSurfaceStride(') != helper + raw - 1:
+        raise ValueError(f'Unexpected stride helper call count in {path}')
+    path.write_text(fixed)
 
 
 def stage_frontend(gop: Path, display: Path, dest: Path) -> None:
@@ -36,6 +68,7 @@ def stage_frontend(gop: Path, display: Path, dest: Path) -> None:
         for name, expected in OUTPUTS.items():
             if hashlib.sha256((work / name).read_bytes()).hexdigest() != expected:
                 raise ValueError(f'Unexpected sheng display patch result for {name}')
+        fix_single_layer_bga_stride(work / 'NativeLegacyDisplay.cpp')
         for name in INCLUDES:
             (work / name).write_bytes((board / name).read_bytes())
         for name in (*OUTPUTS, *INCLUDES):
